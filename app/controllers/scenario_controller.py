@@ -2,8 +2,10 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.controllers.dependencies import get_scenario_service
+from app.controllers.dependencies import get_clustering_service, get_scenario_service
+from app.models.cluster import ScenarioCluster
 from app.models.scenario import ScenarioCreate, ScenarioRead
+from app.services.clustering_service import ScenarioClusteringService
 from app.services.scenario_service import ScenarioService
 
 router = APIRouter(prefix="/scenarios", tags=["scenarios"])
@@ -22,6 +24,19 @@ def list_scenarios(
     service: ScenarioService = Depends(get_scenario_service),
 ) -> list[ScenarioRead]:
     return service.list_scenarios()
+
+
+@router.get("/clusters", response_model=list[ScenarioCluster])
+def list_scenario_clusters(
+    clustering_service: ScenarioClusteringService = Depends(get_clustering_service),
+    service: ScenarioService = Depends(get_scenario_service),
+) -> list[ScenarioCluster]:
+    clusters = clustering_service.cluster_scenarios()
+    scenarios_by_id = {scenario.id: scenario for scenario in service.list_scenarios()}
+    return [
+        ScenarioCluster(scenarios=[scenarios_by_id[scenario_id] for scenario_id in cluster])
+        for cluster in clusters
+    ]
 
 
 @router.get("/{scenario_id}", response_model=ScenarioRead)

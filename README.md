@@ -51,21 +51,42 @@ This project is being built incrementally. Current state:
 - [x] Project scaffold, layered structure, and configuration
 - [x] Health endpoint with a passing test
 - [x] Scenario ingestion endpoint + Postgres/pgvector persistence
-- [ ] Embedding + similarity clustering of scenarios
+- [x] Embedding + similarity clustering of scenarios
 - [ ] LLM-based root-cause analysis over clusters
 - [ ] Metrics API + CI release-gate check
 
 ## API
 
 - `POST /scenarios` — ingest a scenario report (`description`, `category`, `severity`).
+  The description is embedded at write time and the vector is persisted alongside
+  the record.
 - `GET /scenarios` — list ingested scenarios.
 - `GET /scenarios/{id}` — fetch a single scenario by id.
+- `GET /scenarios/clusters` — group ingested scenarios into recurring edge-case
+  clusters by embedding similarity.
 
 The controller depends on a `ScenarioRepository` abstraction (`app/repositories/scenario_repository.py`);
-the production implementation persists to Postgres via SQLAlchemy, reserving an
-`embedding` column (via `pgvector`) for the clustering step that comes next. Tests
-exercise the API against an in-memory fake of that same abstraction, so the
-suite doesn't require a live database.
+the production implementation persists to Postgres via SQLAlchemy, storing each
+scenario's embedding in a `pgvector` column. Tests exercise the API against an
+in-memory fake of that same abstraction, so the suite doesn't require a live
+database.
+
+### Embedding + clustering
+
+`ScenarioService` depends on an `EmbeddingClient` abstraction
+(`app/services/embedding_client.py`) rather than a concrete provider. The default
+implementation, `LocalHashingEmbeddingClient`, is a deterministic, offline
+embedding using the hashing trick (each token hashes to a dimension and sign,
+summed and L2-normalized) — no network call or API key required, which keeps the
+whole ingestion → clustering path runnable and testable without external
+dependencies. The abstraction is swappable for a hosted embedding model in
+production without touching the service or controller layers.
+
+`ScenarioClusteringService` (`app/services/clustering_service.py`) reads every
+persisted embedding and unions scenarios whose cosine similarity clears
+`edge_case_similarity_threshold` (via a disjoint-set/union-find over pairs), so
+recurring edge cases group together while genuinely novel reports remain
+singleton clusters rather than being forced into an existing bucket.
 
 ## Running locally
 

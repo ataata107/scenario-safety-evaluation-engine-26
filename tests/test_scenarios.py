@@ -1,13 +1,19 @@
+from __future__ import annotations
+
 import uuid
 from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.controllers.dependencies import get_scenario_service
+from app.controllers.dependencies import get_clustering_service, get_scenario_service
 from app.main import app
 from app.models.scenario import ScenarioCreate, ScenarioRead
+from app.services.clustering_service import ScenarioClusteringService
+from app.services.embedding_client import LocalHashingEmbeddingClient
 from app.services.scenario_service import ScenarioService
+
+SIMILARITY_THRESHOLD_FOR_TESTS = 0.6
 
 
 class InMemoryScenarioRepository:
@@ -15,8 +21,11 @@ class InMemoryScenarioRepository:
 
     def __init__(self) -> None:
         self._scenarios: dict[uuid.UUID, ScenarioRead] = {}
+        self._embeddings: dict[uuid.UUID, list[float]] = {}
 
-    def create(self, scenario: ScenarioCreate) -> ScenarioRead:
+    def create(
+        self, scenario: ScenarioCreate, embedding: list[float] | None = None
+    ) -> ScenarioRead:
         record = ScenarioRead(
             id=uuid.uuid4(),
             description=scenario.description,
@@ -25,6 +34,8 @@ class InMemoryScenarioRepository:
             created_at=datetime.now(timezone.utc),
         )
         self._scenarios[record.id] = record
+        if embedding is not None:
+            self._embeddings[record.id] = embedding
         return record
 
     def get(self, scenario_id: uuid.UUID) -> ScenarioRead | None:
@@ -33,15 +44,24 @@ class InMemoryScenarioRepository:
     def list(self) -> list[ScenarioRead]:
         return list(self._scenarios.values())
 
+    def list_embeddings(self) -> list[tuple[uuid.UUID, list[float]]]:
+        return list(self._embeddings.items())
+
 
 @pytest.fixture
 def client() -> TestClient:
     repository = InMemoryScenarioRepository()
-    app.dependency_overrides[get_scenario_service] = lambda: ScenarioService(repository)
+    app.dependency_overrides[get_scenario_service] = lambda: ScenarioService(
+        repository, LocalHashingEmbeddingClient()
+    )
+    app.dependency_overrides[get_clustering_service] = lambda: ScenarioClusteringService(
+        repository, SIMILARITY_THRESHOLD_FOR_TESTS
+    )
     try:
         yield TestClient(app)
     finally:
         app.dependency_overrides.pop(get_scenario_service, None)
+        app.dependency_overrides.pop(get_clustering_service, None)
 
 
 def test_create_scenario_returns_created_record(client: TestClient):
@@ -115,3 +135,37 @@ def test_create_scenario_rejects_invalid_category(client: TestClient):
     )
 
     assert response.status_code == 422
+
+
+def test_list_scenario_clusters_groups_near_duplicate_reports(client: TestClient):
+    client.post(
+        "/scenarios",
+        json={
+            "description": "vehicle hesitated at unprotected left turn",
+            "category": "planner_deviation",
+            "severity": "high",
+        },
+    )
+    client.post(
+        "/scenarios",
+        json={
+            "description": "vehicle hesitated at an unprotected left turn",
+            "category": "planner_deviation",
+            "severity": "high",
+        },
+    )
+    client.post(
+        "/scenarios",
+        json={
+            "description": "perception dropout during heavy fog",
+            "category": "perception_failure",
+            "severity": "medium",
+        },
+    )
+
+    response = client.get("/scenarios/clusters")
+
+    assert response.status_code == 200
+    clusters = response.json()
+    cluster_sizes = sorted(len(cluster["scenarios"]) for cluster in clusters)
+    assert cluster_sizes == [1, 2]
