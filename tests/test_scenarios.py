@@ -169,3 +169,43 @@ def test_list_scenario_clusters_groups_near_duplicate_reports(client: TestClient
     clusters = response.json()
     cluster_sizes = sorted(len(cluster["scenarios"]) for cluster in clusters)
     assert cluster_sizes == [1, 2]
+
+
+def test_list_scenario_cluster_analyses_returns_root_cause_per_cluster(client: TestClient):
+    client.post(
+        "/scenarios",
+        json={
+            "description": "vehicle hesitated at unprotected left turn",
+            "category": "planner_deviation",
+            "severity": "high",
+        },
+    )
+    client.post(
+        "/scenarios",
+        json={
+            "description": "vehicle hesitated at an unprotected left turn",
+            "category": "planner_deviation",
+            "severity": "high",
+        },
+    )
+    client.post(
+        "/scenarios",
+        json={
+            "description": "perception dropout during heavy fog",
+            "category": "perception_failure",
+            "severity": "medium",
+        },
+    )
+
+    response = client.get("/scenarios/clusters/analysis")
+
+    assert response.status_code == 200
+    analyses = response.json()
+    assert len(analyses) == 2
+    for entry in analyses:
+        assert set(entry["analysis"].keys()) == {
+            "summary",
+            "likely_root_cause",
+            "contributing_factors",
+            "recommended_action",
+        }

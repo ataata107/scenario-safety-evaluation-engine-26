@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str | None = None
     embedding_model: str = "text-embedding-3-small"
+    llm_model: str = "claude-sonnet-5"
 
     edge_case_similarity_threshold: float = 0.85
 

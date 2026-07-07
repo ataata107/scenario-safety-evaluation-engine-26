@@ -52,7 +52,7 @@ This project is being built incrementally. Current state:
 - [x] Health endpoint with a passing test
 - [x] Scenario ingestion endpoint + Postgres/pgvector persistence
 - [x] Embedding + similarity clustering of scenarios
-- [ ] LLM-based root-cause analysis over clusters
+- [x] LLM-based root-cause analysis over clusters
 - [ ] Metrics API + CI release-gate check
 
 ## API
@@ -64,6 +64,9 @@ This project is being built incrementally. Current state:
 - `GET /scenarios/{id}` — fetch a single scenario by id.
 - `GET /scenarios/clusters` — group ingested scenarios into recurring edge-case
   clusters by embedding similarity.
+- `GET /scenarios/clusters/analysis` — same clustering, plus an LLM-generated
+  structured root-cause analysis (summary, likely root cause, contributing
+  factors, recommended action) for each cluster.
 
 The controller depends on a `ScenarioRepository` abstraction (`app/repositories/scenario_repository.py`);
 the production implementation persists to Postgres via SQLAlchemy, storing each
@@ -87,6 +90,28 @@ persisted embedding and unions scenarios whose cosine similarity clears
 `edge_case_similarity_threshold` (via a disjoint-set/union-find over pairs), so
 recurring edge cases group together while genuinely novel reports remain
 singleton clusters rather than being forced into an existing bucket.
+
+### LLM-based root-cause analysis
+
+`RootCauseAnalysisService` (`app/services/root_cause_service.py`) depends on a
+`RootCauseAnalysisClient` abstraction (`app/services/llm_client.py`), following
+the same swappable-provider pattern as the embedding client:
+
+- `AnthropicRootCauseAnalysisClient` sends each cluster's scenario descriptions
+  to an Anthropic model with a structured-JSON prompt
+  (`app/prompts/root_cause_analysis.py`) and parses the response into a
+  `RootCauseAnalysis` (summary, likely root cause, contributing factors,
+  recommended action).
+- `HeuristicRootCauseAnalysisClient` is a deterministic, offline fallback used
+  when no `ANTHROPIC_API_KEY` is configured: it extracts the non-stopword
+  tokens shared most often across a cluster's descriptions as an approximation
+  of the common thread, so `GET /scenarios/clusters/analysis` and the test
+  suite work without any external API call.
+
+Dependency injection (`app/controllers/dependencies.py`) picks the Anthropic
+client when an API key is configured and falls back to the heuristic client
+otherwise, so the production and test code paths share the same interface and
+controller code.
 
 ## Running locally
 
