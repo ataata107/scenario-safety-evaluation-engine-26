@@ -50,10 +50,22 @@ This project is being built incrementally. Current state:
 
 - [x] Project scaffold, layered structure, and configuration
 - [x] Health endpoint with a passing test
-- [ ] Scenario ingestion endpoint + Postgres/pgvector persistence
+- [x] Scenario ingestion endpoint + Postgres/pgvector persistence
 - [ ] Embedding + similarity clustering of scenarios
 - [ ] LLM-based root-cause analysis over clusters
 - [ ] Metrics API + CI release-gate check
+
+## API
+
+- `POST /scenarios` — ingest a scenario report (`description`, `category`, `severity`).
+- `GET /scenarios` — list ingested scenarios.
+- `GET /scenarios/{id}` — fetch a single scenario by id.
+
+The controller depends on a `ScenarioRepository` abstraction (`app/repositories/scenario_repository.py`);
+the production implementation persists to Postgres via SQLAlchemy, reserving an
+`embedding` column (via `pgvector`) for the clustering step that comes next. Tests
+exercise the API against an in-memory fake of that same abstraction, so the
+suite doesn't require a live database.
 
 ## Running locally
 
